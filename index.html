@@ -443,10 +443,25 @@ document.head.appendChild(link);
     </div>
 
     <div class="settings-section">
+      <div class="settings-section-title">肩のリハビリ制限</div>
+      <div style="background:var(--surface);border:0.5px solid var(--border);border-radius:var(--radius);padding:14px;margin-bottom:16px">
+        <div style="font-size:11px;color:var(--text3);line-height:1.8">
+          ・胸の種目は<strong>中3日以上</strong>空ける／1回<strong>2種目まで</strong><br>
+          ・胸の加重は<strong>同じ種目で週1回まで</strong>（可動域狭め・痛みが出たら前の重量へ）<br>
+          ・<strong>懸垂は週2回まで</strong><br>
+          ・提案しない種目: ダンベルインクライン、ディップス、ワンハンドローイング、オーバーヘッド系
+        </div>
+        <div style="font-size:10px;color:var(--text4);line-height:1.6;margin-top:9px;padding-top:9px;border-top:0.5px solid var(--border)">
+          これらは「今日のおすすめ」とAI相談の両方に適用されます。肩が回復したら解除を依頼してください。
+        </div>
+      </div>
+    </div>
+
+    <div class="settings-section">
       <div class="settings-section-title">加重ルール</div>
       <div style="background:var(--surface);border:0.5px solid var(--border);border-radius:var(--radius);padding:14px;margin-bottom:16px">
         <div style="font-size:11px;color:var(--text3);line-height:1.8">
-          ・全セット <strong>12rep×3set</strong> が揃うまで加重を推奨しません<br>
+          ・全セット <strong>10rep×3set</strong> が揃うまで加重を推奨しません<br>
           ・加重幅の上限は <strong>脚 +5kg / 上半身 +2.5kg</strong>（ダンベルは +2kg）<br>
           ・加重推奨は <strong>1回のトレーニングで1種目まで</strong><br>
           ・種目カードの鍵ボタンで<strong>据え置き</strong>にすると推奨を止められます
@@ -1219,7 +1234,7 @@ function getRepTarget(name){
     const saved = JSON.parse(localStorage.getItem('wt_rep_targets')||'{}');
     if(saved[name]) return saved[name];
   }catch(e){}
-  return {reps: 12, sets: 3};  // 12rep×3set が全セット揃うまで加重を推奨しない
+  return {reps: 10, sets: 3};  // 10rep×3set が全セット揃うまで加重を推奨しない
 }
 
 // 増量提案幅の上限: 脚 +5kg / 上半身 +2.5kg（ダンベルは +2kg）
@@ -1257,7 +1272,7 @@ function judgeProgression(name, sessionsAsc){
     const maxW = sets.length ? Math.max(...sets.map(st=>st.weight)) : 0;
     const targetSets = sets.slice(0, target.sets);
     const allHit = targetSets.length >= target.sets && targetSets.every(st=>st.reps >= target.reps);
-    return {maxW, allHit};
+    return {maxW, allHit, date: s.date};
   });
 
   const last = recs[recs.length-1];
@@ -1267,6 +1282,21 @@ function judgeProgression(name, sessionsAsc){
   let streak = 1;
   for(let i=recs.length-2; i>=0; i--){
     if(recs[i].maxW === last.maxW) streak++; else break;
+  }
+
+  // 胸の種目は同じ種目の加重を週1回までに制限（肩の炎症対策）
+  if(getExerciseCategorySync(name)==='chest' && last.maxW > 0){
+    // 今の重量を使い始めた日を探す
+    let startedAt = last.date;
+    for(let i=recs.length-1; i>=0; i--){
+      if(recs[i].maxW === last.maxW) startedAt = recs[i].date; else break;
+    }
+    if(startedAt){
+      const days = Math.floor((new Date(today()+'T00:00:00') - new Date(startedAt+'T00:00:00'))/(1000*60*60*24));
+      if(days < 7){
+        return {status:'progress', label:'進行中', detail:'加重から'+days+'日。胸は週1回まで', streak};
+      }
+    }
   }
 
   // 直近2回連続で全セット目標rep達成 → 増量推奨
@@ -1501,6 +1531,18 @@ function hideSuggest(){
 }
 
 // 今日この拠点でおすすめの種目を算出（ローカルヒューリスティック）
+// 肩のケガのため提案しない種目（肩が回復したら REHAB_EXCLUDE を空配列にする）
+const REHAB_EXCLUDE = ['ダンベルインクライン','インクラインダンベル','ディップス','ワンハンドローイング','オーバーヘッド','ショルダープレス','プルオーバー'];
+function isRehabExcluded(name){
+  return REHAB_EXCLUDE.some(p=>name.includes(p));
+}
+// 部位ごとの必要休養日数（胸は肩の炎症のため中3日以上）
+const PART_MIN_REST = {chest:3};
+// 週あたりの実施回数の上限
+const WEEKLY_LIMIT = {'懸垂':2,'チンニング':2,'アシスト懸垂':2};
+// 1セッションあたりの同一部位の種目数上限
+const PART_MAX_PER_SESSION = {chest:2};
+
 function getTodayRecommendations(gymId){
   const db = getDB();
   if(!db.length) return [];
@@ -1533,17 +1575,41 @@ function getTodayRecommendations(gymId){
     });
   });
 
+  // 直近7日の種目別実施回数（週あたり上限の判定用）
+  const weekCount = {};
+  const cutoff7 = new Date(now.getFullYear(), now.getMonth(), now.getDate()-6);
+  db.filter(s=>new Date(s.date+'T00:00:00') >= cutoff7).forEach(s=>{
+    s.exercises.forEach(e=>{ weekCount[e.name] = (weekCount[e.name]||0)+1; });
+  });
+  // 入力中セッションの部位別の種目数（1回の胸は2種目まで）
+  const addedPartCount = {};
+  exercises.forEach(e=>{
+    const c = getExerciseCategorySync(e.name);
+    addedPartCount[c] = (addedPartCount[c]||0)+1;
+  });
+
   const added = exercises.map(e=>e.name);
   const scored = Object.values(candidates)
     .filter(c=>!added.includes(c.name))
+    .filter(c=>!isRehabExcluded(c.name))                       // 肩のケガで休止中の種目は出さない
+    .filter(c=>{                                               // 週あたり上限に達した種目は出さない
+      const lim = Object.entries(WEEKLY_LIMIT).find(([k])=>c.name.includes(k));
+      return !lim || (weekCount[c.name]||0) < lim[1];
+    })
+    .filter(c=>{                                               // 1セッションの同一部位の種目数上限
+      const cat = getExerciseCategorySync(c.name);
+      const max = PART_MAX_PER_SESSION[cat];
+      return !max || (addedPartCount[cat]||0) < max;
+    })
     .map(c=>{
       const cat = getExerciseCategorySync(c.name);
       let score = 0;
       const reasons = [];
 
-      // 回復状態: 部位の経過日数（0-1日は除外級の減点、2日以上で加点）
+      // 回復状態: 部位ごとの必要休養日数（胸は肩の炎症のため中3日以上）
       const daysSince = partLast[cat] !== undefined ? partLast[cat] : 99;
-      if(daysSince <= 1){ score -= 100; }
+      const minRest = PART_MIN_REST[cat] || 1;
+      if(daysSince <= minRest){ score -= 100; }
       else { score += Math.min(daysSince, 7) * 10; if(daysSince>=4) reasons.push('中'+daysSince+'日・回復済み'); }
 
       // バランス不足: 目標比の不足率
@@ -2692,11 +2758,24 @@ function buildDetailPrompt(all, exList, stagnant, bodyParts, repTrendSummary, se
 - 目指す体型: 全身バランスの良い細め筋肉質。肩幅を広げることは望まない（ラテラルレイズ等で三角筋中部を大きくしない）。姿勢の改善を重視
 
 【加重に関する絶対ルール（提案時に必ず守ること）】
-- 全セットで12rep×3set が揃うまで加重を提案しない。揃っていない種目は「レップを積む」提案にとどめる
+- 目標は10rep×3set。全セットで10rep×3setが揃ったら加重を提案する。揃っていない種目は「レップを積む」提案にとどめる
 - 加重幅の上限は 脚 +5kg / 上半身 +2.5kg（ダンベルは +2kg）。これを超える提案はしない
 - 1回のトレーニングで加重を勧めるのは1種目まで。複数候補があれば最も長く同じ重量が続いている1種目だけを選ぶ
 - 「据え置き中」と記載された種目には、加重を一切提案しない（同じ重量を維持する前提で助言する）
 ${lockedNote}
+
+【肩のケガに関する注意（提案時に必ず守ること）】
+- 右肩の上側に軽い炎症あり（MRIで腱の断裂なしを確認済み）。リハビリ通院中
+- 胸の種目（スミス、ペックフライ、チェストプレス）は加重可。ただし同じ種目の加重は週1回まで、1回のトレーニングで加重する胸の種目は1つまで
+- 胸の種目は可動域狭め（バーは胸の手前で止める）。痛みが出たら前の重量に戻す
+- 胸の種目は中3日以上空ける。1回の胸の種目は2種目まで
+- 胸の種目は「胸に効いている感覚」がある範囲で行う。胸の感覚が抜けたら、その回でセット終了
+- 押す種目は肘を体に対して45度、肩甲骨を下げたまま
+- ロウ系は肘を体の横で止める（腕を後ろに引きすぎない）。縦グリップを優先
+- 懸垂は週2回まで
+- ワンハンドローイングは肩の前側が引っ張られるため休止中
+- ダンベルインクライン、ディップス、深いストレッチのフライ、オーバーヘッド系の種目は提案しない
+
 【記録の見方】
 - 「アシスト30kg」= アシストマシンで30kg補助を受けた状態。数値が小さくなるほど自力に近づき進歩を意味する（30kg→20kg は進歩）
 - 「自重」= 補助も加重もなし
