@@ -808,14 +808,19 @@ function captureAuthFromHash(){
   return true;
 }
 
-async function refreshAuth(){
+let _refreshing = null;
+function refreshAuth(){   // 同時に複数回呼ばれても更新は1回だけ
+  if(!_refreshing) _refreshing = doRefreshAuth().finally(()=>{ _refreshing = null; });
+  return _refreshing;
+}
+async function doRefreshAuth(){
   if(!_auth || !_auth.refreshToken) return false;
   try{
-    const res = await fetch(SUPABASE_URL+'/auth/v1/token?grant_type=refresh_token',{
+    const res = await fetchWithTimeout(SUPABASE_URL+'/auth/v1/token?grant_type=refresh_token',{
       method:'POST',
       headers:{'Content-Type':'application/json','apikey':SUPABASE_KEY},
       body: JSON.stringify({refresh_token:_auth.refreshToken})
-    });
+    }, 15000);
     if(!res.ok){ return false; }
     const d = await res.json();
     const payload = decodeJwt(d.access_token);
@@ -942,20 +947,39 @@ function getDB(){
 }
 
 // Supabaseからデータを取得してlocalStorageに同期
+// 未ログイン時は端末の記録をそのまま使う（空の結果で上書きしない）
 async function syncFromSupabase(){
+  if(!isLoggedIn()) return null;
+  await flushOutbox();
   await ensureFreshToken();
+  const seq = _writeSeq;
   try{
     const res = await fetch(SUPABASE_URL+'/rest/v1/sessions?select=*&order=date.asc', {
       headers: sbHeaders()
     });
     if(!res.ok) throw new Error('fetch failed');
     const rows = await res.json();
-    const sessions = rows.map(r=>({
+    // 取得中に端末側で保存・削除があった場合、この結果は古いので使わない
+    if(seq !== _writeSeq) return null;
+    const cloud = rows.map(r=>({
       id: r.id, date: r.date, datetime: r.datetime, startTs: r.start_ts, endTs: r.end_ts, memo: r.memo, gym: r.gym, exercises: r.exercises
     }));
+    const local = getDB();
+    // この仕組みの導入前に端末だけに残った記録があれば、初回だけ送信待ちに加える
+    if(!localStorage.getItem('wt_outbox_ready')){
+      const ids = new Set(cloud.map(c=>String(c.id)));
+      local.forEach(l=>{ if(!ids.has(String(l.id))) setOutbox(l.id, 'upsert'); });
+      localStorage.setItem('wt_outbox_ready','1');
+    }
+    // 未送信の記録は端末側を優先して残す
+    const box = getOutbox();
+    const sessions = cloud.filter(c=>!box[c.id])
+      .concat(local.filter(l=>box[l.id]==='upsert'))
+      .sort((a,b)=> a.date<b.date ? -1 : a.date>b.date ? 1 : a.id-b.id);
     const newJson = JSON.stringify(sessions);
     const changed = newJson !== (localStorage.getItem('wt_v2')||'[]');
     localStorage.setItem('wt_v2', newJson);
+    if(Object.keys(box).length) flushOutbox();
     return {sessions, changed};
   } catch(e){
     console.warn('Supabase sync failed', e);
@@ -963,98 +987,96 @@ async function syncFromSupabase(){
   }
 }
 
+// ============ 送信待ち（オフライン対策）============
+// 保存・編集・削除はまず端末に反映し、クラウドへ送れるまで wt_outbox に残す
+let _writeSeq = 0;
+let _flushing = null;
+function getOutbox(){
+  try{ return JSON.parse(localStorage.getItem('wt_outbox')||'{}') || {}; }catch(e){ return {}; }
+}
+function setOutbox(id, op){
+  const box = getOutbox();
+  if(op) box[id] = op; else delete box[id];
+  localStorage.setItem('wt_outbox', JSON.stringify(box));
+}
+function sessionRow(s){
+  return {
+    id: s.id, date: s.date, datetime: s.datetime, user_id: currentUserId(),
+    start_ts: s.startTs || null, end_ts: s.endTs || null, memo: s.memo || null,
+    gym: s.gym, exercises: s.exercises
+  };
+}
+async function fetchWithTimeout(url, opt, ms){
+  const ac = new AbortController();
+  const t = setTimeout(()=>ac.abort(), ms||10000);
+  try{ return await fetch(url, {...opt, signal: ac.signal}); } finally { clearTimeout(t); }
+}
+// 送信待ちをすべて送る。送れた件数を返す
+async function flushOutbox(){
+  if(_flushing){ await _flushing; }
+  if(!isLoggedIn() || !Object.keys(getOutbox()).length) return 0;
+  if(!_flushing) _flushing = doFlushOutbox().finally(()=>{ _flushing = null; });
+  return _flushing;
+}
+async function doFlushOutbox(){
+  let sent = 0;
+  try{
+    await ensureFreshToken();
+    for(const [id, op] of Object.entries(getOutbox())){
+      const find = ()=>getDB().find(s=>String(s.id)===String(id));
+      let res, body = null;
+      if(op === 'delete'){
+        res = await fetchWithTimeout(SUPABASE_URL+'/rest/v1/sessions?id=eq.'+id, {method:'DELETE', headers: sbHeaders()});
+      } else {
+        const s = find();
+        if(!s){ setOutbox(id, null); continue; }
+        body = JSON.stringify(sessionRow(s));
+        res = await fetchWithTimeout(SUPABASE_URL+'/rest/v1/sessions?on_conflict=id', {
+          method:'POST',
+          headers:{...sbHeaders(), 'Prefer':'resolution=merge-duplicates,return=minimal'},
+          body
+        });
+      }
+      if(!res.ok){ console.warn('session push failed', res.status); continue; }
+      // 送信中に編集・削除された場合は、送信待ちのまま残す
+      const now = find();
+      if(getOutbox()[id]===op && (op==='delete' || (now && JSON.stringify(sessionRow(now))===body))){
+        setOutbox(id, null); sent++;
+      }
+    }
+  }catch(e){ console.warn('outbox flush failed', e); }
+  return sent;
+}
+// 電波が戻った時・アプリに戻った時・起動時に再送
+async function retryOutbox(){
+  if(!Object.keys(getOutbox()).length) return;
+  const n = await flushOutbox();
+  if(n) showToast('未送信だった記録をクラウドに保存しました');
+}
+window.addEventListener('online', retryOutbox);
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) retryOutbox(); });
+
 // DB保存（Supabase + localStorageバックアップ）
 async function saveSession(session){
-  await ensureFreshToken();
-  // localStorageバックアップ
-  try{
-    const local = JSON.parse(localStorage.getItem('wt_v2')||'[]');
-    local.push(session);
-    localStorage.setItem('wt_v2', JSON.stringify(local));
-  }catch(e){}
-
-  // Supabaseに保存
-  try{
-    const res = await fetch(SUPABASE_URL+'/rest/v1/sessions', {
-      method: 'POST',
-      headers: {...sbHeaders(), 'Prefer': 'return=minimal'},
-      body: JSON.stringify({
-        id: session.id,
-        date: session.date,
-        datetime: session.datetime,
-        user_id: currentUserId(),
-        start_ts: session.startTs || null,
-        end_ts: session.endTs || null,
-        memo: session.memo || null,
-        gym: session.gym,
-        exercises: session.exercises
-      })
-    });
-    if(!res.ok){
-      const err = await res.text();
-      throw new Error(err);
-    }
-    return true;
-  } catch(e){
-    console.warn('Supabase save failed', e);
-    return false;
-  }
+  const local = getDB();
+  const idx = local.findIndex(s=>String(s.id)===String(session.id));
+  if(idx >= 0) local[idx] = session; else local.push(session);
+  localStorage.setItem('wt_v2', JSON.stringify(local));
+  setOutbox(session.id, 'upsert');
+  _writeSeq++;
+  await flushOutbox();
+  return !getOutbox()[session.id];
 }
 
-// DB削除
 // 既存セッションを上書き更新
-async function updateSession(session){
-  await ensureFreshToken();
-  // localStorage側を差し替え
-  try{
-    const local = JSON.parse(localStorage.getItem('wt_v2')||'[]');
-    const idx = local.findIndex(s=>String(s.id)===String(session.id));
-    if(idx >= 0) local[idx] = session; else local.push(session);
-    localStorage.setItem('wt_v2', JSON.stringify(local));
-  }catch(e){}
-  // Supabase側を更新
-  try{
-    const res = await fetch(SUPABASE_URL+'/rest/v1/sessions?id=eq.'+session.id, {
-      method: 'PATCH',
-      headers: sbHeaders(),
-      body: JSON.stringify({
-        date: session.date,
-        datetime: session.datetime,
-        start_ts: session.startTs || null,
-        end_ts: session.endTs || null,
-        memo: session.memo || null,
-        gym: session.gym,
-        exercises: session.exercises
-      })
-    });
-    if(!res.ok) showToast('クラウド側の更新に失敗しました');
-    return res.ok;
-  }catch(e){
-    console.warn('Supabase update failed', e);
-    return false;
-  }
-}
+async function updateSession(session){ return saveSession(session); }
 
 async function deleteSession(id){
-  // localStorageから削除
-  try{
-    const local = JSON.parse(localStorage.getItem('wt_v2')||'[]').filter(s=>String(s.id)!==String(id));
-    localStorage.setItem('wt_v2', JSON.stringify(local));
-  }catch(e){}
-
-  // Supabaseから削除
-  try{
-    const res = await fetch(SUPABASE_URL+'/rest/v1/sessions?id=eq.'+id, {
-      method: 'DELETE',
-      headers: sbHeaders()
-    });
-    if(!res.ok) showToast('クラウド側の削除に失敗（オンライン時に再度削除してください）');
-    return res.ok;
-  } catch(e){
-    console.warn('Supabase delete failed', e);
-    showToast('クラウド側の削除に失敗（オンライン時に再度削除してください）');
-    return false;
-  }
+  localStorage.setItem('wt_v2', JSON.stringify(getDB().filter(s=>String(s.id)!==String(id))));
+  setOutbox(id, 'delete');
+  _writeSeq++;
+  await flushOutbox();
+  return !getOutbox()[id];
 }
 
 // 旧localStorageデータをSupabaseに移行
@@ -1230,6 +1252,18 @@ const CATEGORY_ICONS = {
   default: `<svg viewBox="0 0 24 24" fill="none"><rect x="2" y="11" width="20" height="2" rx="1" fill="#5e5ce6"/><rect x="2" y="11" width="3" height="5" rx="1.5" fill="#5e5ce6"/><rect x="19" y="11" width="3" height="5" rx="1.5" fill="#5e5ce6"/></svg>`,
 };
 
+// 同じ種目の別名。追加時に正式名へそろえ、前回値・加重判定が途切れないようにする
+const EXERCISE_ALIASES = {
+  'インクラインダンベルプレス':'ダンベルインクラインベンチプレス',
+  'インクラインダンベルベンチプレス':'ダンベルインクラインベンチプレス',
+  'ダンベルインクラインプレス':'ダンベルインクラインベンチプレス',
+};
+function canonicalName(name){ const n = String(name||'').trim(); return EXERCISE_ALIASES[n] || n; }
+function mergeAliasSettings(){   // 据え置き設定も正式名へ移す
+  const list = getLockedExercises(), merged = [...new Set(list.map(canonicalName))];
+  if(JSON.stringify(list)!==JSON.stringify(merged)) localStorage.setItem('wt_locked_ex', JSON.stringify(merged));
+}
+
 function getExerciseMaster(gymId){
   // 実際の記録履歴から使用頻度順に生成（直近ほど重み大）
   // 履歴にない種目はプリセットで補完
@@ -1315,10 +1349,18 @@ function toggleLock(ei){
 
 // 判定: 同一比較スコープ内のセッション履歴（昇順）を受け取りステータスを返す
 // 戻り値: {status: 'increase'|'progress'|'stagnant', label, detail}
+// 期限つきの据え置き（この日付になるまで加重を勧めない）
+const HOLD_UNTIL = {
+  'ダンベルインクラインベンチプレス': {until:'2027-01-01', note:'年明けまで12kg'},
+};
+function getTimedHold(name){ const h = HOLD_UNTIL[name]; return h && today() < h.until ? h : null; }
+
 function judgeProgression(name, sessionsAsc){
   const target = getRepTarget(name);
   // 据え置きロック中は加重推奨を一切出さない
   if(isLocked(name)) return {status:'hold', label:'据え置き', detail:'加重推奨を停止中', streak:0};
+  const timedHold = getTimedHold(name);
+  if(timedHold) return {status:'hold', label:'据え置き', detail:timedHold.note, streak:0};
   if(!sessionsAsc || sessionsAsc.length < 2) return {status:'progress', label:'進行中', detail:'データ蓄積中', streak:0};
 
   // 各セッションの「主重量」（最頻セット重量）と全セット目標達成判定
@@ -1533,11 +1575,14 @@ function init(){
     const saved = JSON.parse(localStorage.getItem('wt_categories')||'{}');
     Object.assign(customExerciseCategories, saved);
   }catch(e){}
+  mergeAliasSettings();
+  restoreDraft();
   renderGymChips();
   renderDate();
   initDateUI();
   checkInstallBanner();
   migrateToSupabase();
+  retryOutbox();
   syncCare();
   // バックグラウンドでSupabaseと同期
   syncFromSupabase().then(r=>{
@@ -1599,6 +1644,32 @@ const WEEKLY_LIMIT = {'懸垂':2,'チンニング':2,'アシスト懸垂':2};
 // 1セッションあたりの同一部位の種目数上限
 const PART_MAX_PER_SESSION = {chest:2};
 
+// 部位ごとの週あたりセット数の目安（胸は中3日以上・1回2種目までの上限に合わせて10、肩は後ろ側だけなので少なめ）
+const WEEKLY_SET_TARGET = {chest:10, back:12, leg:9, shoulder:4, arm:4, core:6};
+const PART_INFO = {
+  chest:{label:'胸',color:'#5e5ce6'}, back:{label:'背中',color:'#007aff'}, leg:{label:'脚',color:'#34c759'},
+  shoulder:{label:'肩',color:'#ff9500'}, arm:{label:'腕',color:'#ff3b30'}, core:{label:'体幹',color:'#00c7be'},
+};
+// 直近4週間の平均。ケアで管理する種目は数えない。記録期間が4週間未満ならその期間で割る
+function getWeeklyPartSets(){
+  const now = new Date();
+  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate()-27);
+  const db = getDB();
+  const recent = db.filter(s=>new Date(s.date+'T00:00:00') >= from);
+  const first = db.reduce((m,s)=>s.date<m?s.date:m, today());
+  const span = Math.min(28, Math.round((new Date(today()+'T00:00:00') - new Date(first+'T00:00:00'))/86400000)+1);
+  const weeks = Math.max(1, span/7);
+  const out = {};
+  Object.keys(PART_INFO).forEach(k=>{ out[k] = {...PART_INFO[k], target:WEEKLY_SET_TARGET[k], sets:0}; });
+  recent.forEach(s=>(s.exercises||[]).forEach(e=>{
+    if(isCareExercise(e.name)) return;
+    const cat = getExerciseCategorySync(e.name);
+    if(out[cat]) out[cat].sets += (e.sets||[]).length;
+  }));
+  Object.values(out).forEach(p=>{ p.perWeek = Math.round(p.sets/weeks*10)/10; p.low = p.perWeek < p.target*0.7; });
+  return out;
+}
+
 function getTodayRecommendations(gymId){
   const db = getDB();
   if(!db.length) return [];
@@ -1606,21 +1677,20 @@ function getTodayRecommendations(gymId){
   const cutoff3m = new Date(now.getFullYear(), now.getMonth()-3, now.getDate());
   const recent = db.filter(s=>new Date(s.date+'T00:00:00') >= cutoff3m);
 
-  // 部位ごとの最終実施日と直近3ヶ月セット数
+  // 部位ごとの最終実施日
   const partLast = {};   // cat -> 最後にやった日からの経過日数
-  const partSets = {};   // cat -> セット数合計
   const todayStr = today();
   recent.forEach(s=>{
     const days = Math.floor((new Date(todayStr+'T00:00:00') - new Date(s.date+'T00:00:00'))/(1000*60*60*24));
     s.exercises.forEach(e=>{
+      if(isCareExercise(e.name)) return;
       const cat = getExerciseCategorySync(e.name);
-      partSets[cat] = (partSets[cat]||0) + e.sets.length;
       if(partLast[cat]===undefined || days < partLast[cat]) partLast[cat] = days;
     });
   });
 
-  // 部位のバランス目標（サマリーと同じ比率）
-  const targets = {chest:12, back:12, leg:9, shoulder:6, arm:4, core:6};
+  // 部位バランス（サマリーと同じ、週あたりセット数で判定）
+  const weekly = getWeeklyPartSets();
 
   // この拠点で実施実績のある種目を候補に
   const gymSessions = db.filter(s=>s.gym===gymId);
@@ -1669,15 +1739,10 @@ function getTodayRecommendations(gymId){
       if(daysSince <= minRest){ score -= 100; }
       else { score += Math.min(daysSince, 7) * 10; if(daysSince>=4) reasons.push('中'+daysSince+'日・回復済み'); }
 
-      // バランス不足: 目標比の不足率
-      const tgt = targets[cat];
-      if(tgt){
-        const ratio = (partSets[cat]||0) / tgt;
-        if(ratio < 0.7){
-          score += 30;
-          const lbl = {chest:'胸',back:'背中',leg:'脚',shoulder:'肩',arm:'腕',core:'体幹'}[cat];
-          if(lbl) reasons.push(lbl+'が不足気味');
-        }
+      // バランス不足: 週あたりセット数が目安の7割未満
+      if(weekly[cat] && weekly[cat].low){
+        score += 30;
+        reasons.push(weekly[cat].label+'が不足気味');
       }
 
       // progressionステータス
@@ -1840,6 +1905,7 @@ function getPrevSets(name){
 }
 
 async function addExerciseByName(name){
+  name = canonicalName(name);
   if(exercises.find(e=>e.name===name)){ showToast('すでに追加されています'); return; }
   const prev = getPrevSets(name);
   let sets;
@@ -2026,6 +2092,7 @@ function completeSet(ei, si){
 }
 
 function renderRec(){
+  saveDraft();
   setTimeout(updateSessionTimeBar, 0);
   setTimeout(()=>{
     // メモ欄は種目が1つ以上ある時だけ表示
@@ -2483,6 +2550,11 @@ function closeModal(){
 
 async function doSave(){
   closeModal();
+  if(_saving || !exercises.length) return;
+  _saving = true;   // 保存中の二重保存と、下書きの書き戻しを防ぐ
+  try{ await doSaveInner(); } finally { _saving = false; saveDraft(); }
+}
+async function doSaveInner(){
   const isEditing = !!editingSessionId;
   const memoEl = document.getElementById('sessionMemo');
   const memo = memoEl ? (memoEl.value||'').trim() : sessionMemo;
@@ -2507,7 +2579,9 @@ async function doSave(){
       gym: currentGym,
       exercises: exPayload
     };
-    ok = await updateSession(session);
+    const saving = updateSession(session);   // 端末への保存はここで完了している
+    clearDraft();
+    ok = await saving;
   } else {
     const now2 = new Date();
     let sessionTimestamp;
@@ -2522,12 +2596,14 @@ async function doSave(){
       date: selectedDate,
       datetime: sessionTimestamp,
       startTs: parseInt(localStorage.getItem('wt_session_start')||'0',10) || null,
-      endTs: Date.now(),
+      endTs: (selectedDate !== today() && _lastEditTs) ? _lastEditTs : Date.now(),
       memo: memo,
       gym: currentGym,
       exercises: exPayload
     };
-    ok = await saveSession(session);
+    const saving = saveSession(session);     // 端末への保存はここで完了している
+    clearDraft();
+    ok = await saving;
     localStorage.removeItem('wt_session_start');
   }
 
@@ -2538,7 +2614,7 @@ async function doSave(){
   selectedDate = today();
   updateDateDisplay();
   renderRec();
-  showToast(isEditing ? '更新しました' : (ok ? '保存しました！' : '保存しました（オフライン）'));
+  showToast(!ok ? '端末に保存しました（電波が戻ると自動で送信）' : isEditing ? '更新しました' : '保存しました！');
   if(isEditing){
     showScreen('hist', document.getElementById('nav-hist'));
     renderHist();
@@ -2572,6 +2648,42 @@ function editSession(id){
   window.scrollTo(0,0);
   showToast('編集モードで開きました');
 }
+
+// ============ 入力途中の自動保存 ============
+let _saving = false;
+let _draftReady = false;   // 復元が終わるまで下書きを触らない
+let _draftJson = '';
+let _lastEditTs = 0;
+function clearDraft(){ localStorage.removeItem('wt_draft'); _draftJson = ''; }
+function saveDraft(){
+  if(!_draftReady || _saving) return;
+  if(!exercises.length){ if(localStorage.getItem('wt_draft')) clearDraft(); return; }
+  const body = {exercises, gym:currentGym, date:selectedDate, memo:sessionMemo, editingId:editingSessionId};
+  const j = JSON.stringify(body);
+  if(j === _draftJson) return;
+  _draftJson = j;
+  _lastEditTs = Date.now();
+  try{ localStorage.setItem('wt_draft', JSON.stringify({...body, ts:_lastEditTs})); }catch(e){}
+}
+function restoreDraft(){
+  try{
+    const d = JSON.parse(localStorage.getItem('wt_draft')||'null');
+    if(d && Array.isArray(d.exercises) && d.exercises.length){
+      exercises = d.exercises;
+      if(GYMS.some(g=>g.id===d.gym)) currentGym = d.gym;
+      selectedDate = d.date || today();
+      sessionMemo = d.memo || '';
+      editingSessionId = d.editingId || null;
+      _lastEditTs = d.ts || 0;
+      _draftJson = JSON.stringify({exercises, gym:currentGym, date:selectedDate, memo:sessionMemo, editingId:editingSessionId});
+      setTimeout(()=>showToast('入力途中の記録を復元しました'), 400);
+    }
+  }catch(e){ console.warn('draft restore failed', e); }
+  _draftReady = true;
+}
+setInterval(saveDraft, 2000);
+window.addEventListener('pagehide', saveDraft);
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden) saveDraft(); });
 
 function syncMemoState(){
   const el = document.getElementById('sessionMemo');
@@ -2651,19 +2763,7 @@ async function renderDash(){
     '</div>';
     '</div>';
 
-  const bodyParts = {
-    chest:   {label:'胸',  color:'#5e5ce6',sets:0,target:12},
-    back:    {label:'背中',color:'#007aff',sets:0,target:12},
-    leg:     {label:'脚',  color:'#34c759',sets:0,target:9},
-    shoulder:{label:'肩',  color:'#ff9500',sets:0,target:6},
-    arm:     {label:'腕',  color:'#ff3b30',sets:0,target:4},
-    core:    {label:'体幹',color:'#00c7be',sets:0,target:6},
-  };
-  recent.forEach(s=>s.exercises.forEach(e=>{
-    const cat = getExerciseCategorySync(e.name);
-    if(bodyParts[cat]) bodyParts[cat].sets += e.sets.length;
-  }));
-  const maxSets = Math.max(...Object.values(bodyParts).map(b=>b.sets), 1);
+  const bodyParts = getWeeklyPartSets();
 
   let balanceCard = document.getElementById('balanceCard');
   if(!balanceCard){
@@ -2674,18 +2774,16 @@ async function renderDash(){
   }
   let balHtml = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:9px">'+
     '<div style="font-size:11px;font-weight:500;color:var(--text)">部位バランス</div>'+
-    '<div style="font-size:9px;color:var(--text4)">直近3ヶ月のセット数</div></div>';
+    '<div style="font-size:9px;color:var(--text4)">週あたりのセット数／目安（直近4週間）</div></div>';
   Object.entries(bodyParts).forEach(([key,b])=>{
-    const pct = Math.round((b.sets/maxSets)*100);
-    const isLow = b.sets < b.target * 0.5;
-    const warn = isLow ? '⚠' : '';
-    const valColor = warn ? '#ff3b30' : 'var(--text4)';
+    const pct = Math.min(100, Math.round(b.perWeek/b.target*100));
+    const valColor = b.low ? '#ff3b30' : 'var(--text2)';
     balHtml += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:9px">'+
       '<div style="font-size:15px;color:var(--text2);width:36px;flex-shrink:0;font-weight:500">'+b.label+'</div>'+
       '<div style="flex:1;height:10px;background:var(--bg);border-radius:99px;overflow:hidden">'+
         '<div style="height:100%;width:'+pct+'%;background:'+b.color+';border-radius:99px"></div>'+
       '</div>'+
-      '<div style="font-size:15px;color:'+valColor+';font-weight:'+(warn?'700':'600')+';width:40px;text-align:right;font-family:var(--mono)">'+b.sets+(warn?'⚠':'')+'</div>'+
+      '<div style="font-size:15px;color:'+valColor+';font-weight:'+(b.low?'700':'600')+';width:64px;text-align:right;font-family:var(--mono);white-space:nowrap">'+b.perWeek+'<span style="font-size:11px;font-weight:500;color:var(--text3)">/'+b.target+'</span></div>'+
     '</div>';
   });
   balanceCard.innerHTML = balHtml;
@@ -2801,26 +2899,33 @@ function setFilter(id){
 // 詳細相談用の長文プロンプトを生成
 function buildDetailPrompt(all, exList, stagnant, bodyParts, repTrendSummary, sessionDetail, gymExSummary, careSummary){
   const stagnantNames = stagnant.map(e=>e.name).join('、')||'なし';
-  const balanceSummary = bodyParts ? Object.entries(bodyParts).map(([k,b])=>b.label+':'+b.sets+'セット').join(', ') : '';
+  const balanceSummary = bodyParts ? Object.entries(bodyParts).map(([k,b])=>b.label+':'+b.perWeek+'セット（目安'+b.target+'）').join(', ') : '';
   const lockedList = (typeof getLockedExercises === 'function') ? getLockedExercises() : [];
   const lockedNote = lockedList.length ? '- 現在据え置き中の種目: '+lockedList.join('、') : '- 現在据え置き中の種目: なし';
+  const timedHoldNote = Object.keys(HOLD_UNTIL).filter(getTimedHold).map(n=>'\n- '+n+'は'+HOLD_UNTIL[n].note+'で据え置き').join('');
   const latestSession = sessionDetail.split('\n')[0] || 'なし';
   const pastSessions = sessionDetail.split('\n').slice(1).join('\n') || 'なし';
   return `あなたは経験豊富なパーソナルトレーナーです。私が今日行ったトレーニングについて、過去の経過を踏まえた具体的なフィードバックをください。
 
 【私のプロフィール】
-- 週3回 エニタイムフィットネス通い（都立大・自由が丘・御嶽山の3拠点、御嶽山は土曜のみ）
+- 週3回 エニタイムフィットネス通い（1日おきが基本）。拠点は都立大と自由が丘を交互に。御嶽山は2027年1月中旬まで行かない。久が原は1月のリニューアルオープン後に使う予定で、初回は軽めにマシン確認
 - マシン中心のトレーニング
 - 目標: 姿勢改善 / 胸の厚み / なで肩フォルムの維持。全身をバランスよく整えたく脚も重視
-- 除外: 腕の肥大を目的とした直接種目（カール等）は優先しない。ラテラルレイズは提案しない
+- 腕の種目（ハンマーカール、プレスダウン等）は最後に回し、時間が余ったら1種目。ラテラルレイズとシュラッグは提案しない
 - 目指す体型: 全身バランスの良い細め筋肉質。肩幅を広げることは望まない（ラテラルレイズ等で三角筋中部を大きくしない）。姿勢の改善を重視
+
+【メニューの組み方（提案時に必ず守ること）】
+- 1回60分が目安。メインは6種目前後まで（両手の種目3セット≒7分、左右別の種目≒12分で計算）
+- 胸をやる日: 胸2・脚1・背中2・お尻か体幹1 ／ 胸をやらない日: 脚2・背中2・お尻か体幹で2
+- お尻の種目（グルートブリッジのマシン）は自由が丘だけ。他の拠点ではレッグプレスの足位置を上め・広めにして、かかとで押す形で代用
+- 片脚レッグプレスは提案しない
 
 【加重に関する絶対ルール（提案時に必ず守ること）】
 - 目標は10rep×3set。全セットで10rep×3setが揃ったら加重を提案する。揃っていない種目は「レップを積む」提案にとどめる
 - 加重幅の上限は 脚 +5kg / 上半身 +2.5kg（ダンベルは +2kg）。これを超える提案はしない
 - 1回のトレーニングで加重を勧めるのは1種目まで。複数候補があれば最も長く同じ重量が続いている1種目だけを選ぶ
 - 「据え置き中」と記載された種目には、加重を一切提案しない（同じ重量を維持する前提で助言する）
-${lockedNote}
+${lockedNote}${timedHoldNote}
 
 【肩のケガに関する注意（提案時に必ず守ること）】
 - 右肩の上側に軽い炎症あり（MRIで腱の断裂なしを確認済み）。リハビリ通院中
@@ -2838,7 +2943,7 @@ ${lockedNote}
 【ケア（ストレッチ・リハビリ）※筋トレとは別に管理】
 ${careSummary}
 - 外旋・内旋・Yレイズ・サーラタスパンチ・背中ストレッチは「ケア」で管理している。2026-12-26以降は筋トレの記録に載らないが、やめたわけではない
-- 筋トレのメニュー提案には含めず、「ジム前ウォームアップを先に行う」とだけ書く。60分のメニューの種目数にも数えない
+- 筋トレのメニュー提案には含めず、「ジム前ウォームアップを先に行う」とだけ書く。6種目の数にも含めない
 
 【記録の見方】
 - 「アシスト30kg」= アシストマシンで30kg補助を受けた状態。数値が小さくなるほど自力に近づき進歩を意味する（30kg→20kg は進歩）
@@ -2854,7 +2959,7 @@ ${pastSessions}
 【参考: 拠点別のよく使う種目】
 ${gymExSummary}
 
-【参考: 部位別セット数（直近3ヶ月）】
+【参考: 部位別の週あたりセット数（直近4週間の平均）】
 ${balanceSummary}
 
 【参考: 種目別の重量・レップ数の推移（@拠点=その拠点のみの比較、(全拠点)=横断比較）】
@@ -2950,17 +3055,8 @@ function buildPromptFromDB(){
     return top.length ? g.label+'でよく使う種目: '+top.join('、') : null;
   }).filter(Boolean).join('\n');
 
-  // 部位バランス
-  const bodyParts = {};
-  all.forEach(s=>{
-    (s.exercises||[]).forEach(e=>{
-      const cat = getExerciseCategorySync(e.name);
-      const label = {chest:'胸',back:'背中',leg:'脚',shoulder:'肩',arm:'腕',core:'体幹'}[cat];
-      if(!label) return;
-      if(!bodyParts[cat]) bodyParts[cat]={label, sets:0};
-      bodyParts[cat].sets += (e.sets||[]).length;
-    });
-  });
+  // 部位バランス（週あたり）
+  const bodyParts = getWeeklyPartSets();
 
   // 停滞種目（比較スコープ単位で判定）
   const scopeMap = {};
@@ -3358,10 +3454,11 @@ function closeDelete(){
 
 async function doDelete(){
   if(!deleteTargetId) return;
-  await deleteSession(deleteTargetId);
+  const id = deleteTargetId;
   closeDelete();
+  const done = deleteSession(id);   // 端末からは即座に消える
   renderHist();
-  showToast('削除しました');
+  showToast((await done) ? '削除しました' : '削除しました（電波が戻ると同期します）');
 }
 
 // --- SCREEN NAV ---
