@@ -578,7 +578,7 @@ document.head.appendChild(link);
     <div class="page-title">ケア</div>
     <div class="page-sub" id="careSub">—</div>
     <div class="care-seg">
-      <button id="careTabHome" onclick="setCareTab('home')">自宅（約13分）</button>
+      <button id="careTabHome" onclick="setCareTab('home')">自宅（約12分）</button>
       <button id="careTabGym" onclick="setCareTab('gym')">ジム前（約10分）</button>
     </div>
     <div class="care-head">
@@ -3382,12 +3382,11 @@ function showScreen(id, btn){
 // gymSkip: ジムの日は省略できる項目 / timer: 7秒伸ばす→7秒休むを3回（左右×2セット＝4本）
 const CARE_MENU = {
   home: [
-    {id:'massage',  name:'小円筋マッサージ',       sub:'1分・脇の下の後ろ'},
     {id:'stretchA', name:'背中ストレッチA',        sub:'手は上のほう・左右2セット', timer:true},
     {id:'stretchB', name:'背中ストレッチB',        sub:'手は胸の高さ・左右2セット', timer:true},
     {id:'bandrot',  name:'バンド外旋・内旋',       sub:'各15回×2', gymSkip:true},
     {id:'slide',    name:'バンドスライド',         sub:'10回×2・肘を開かない'},
-    {id:'serratus', name:'足上げサーラタスパンチ', sub:'右15回×2、左15回×1', gymSkip:true},
+    {id:'serratus', name:'サーラタスパンチ',       sub:'右15回×2、左15回×1', gymSkip:true},
   ],
   gym: [
     {id:'round1',   name:'外旋 → 内旋 → Yレイズ 1周目', sub:'15回 → 15回 → 12回'},
@@ -3417,7 +3416,7 @@ function isCareGymDay(log, day){
 function careStatus(log, day, tab){
   const need = CARE_MENU[tab].filter(m=>!(tab==='home' && m.gymSkip && isCareGymDay(log, day)));
   const n = need.filter(m=>log[tab].includes(m.id)).length;
-  return {n, total:need.length, any:log[tab].length>0, full:n===need.length};
+  return {n, total:need.length, any:CARE_MENU[tab].some(m=>log[tab].includes(m.id)), full:n===need.length};
 }
 function careDays(count){
   const now = new Date(), out = [];
@@ -3517,7 +3516,7 @@ function renderCare(){
       (m.timer ? '<button class="care-tm" id="careTm-'+m.id+'" onclick="tapCareTimer(\''+m.id+'\')" aria-label="'+m.name+'の7秒タイマー"></button>' : '')+
     '</div>').join('');
   document.getElementById('careNote').innerHTML = careTab==='home'
-    ? '時間がない日は、小円筋マッサージを省略してOK。'
+    ? ''
     : '外旋・Yレイズの重さは今のまま（自由が丘1kg・都立大2kg）。痛みが出たらその日は中止。';
   refreshCareState();
   paintCareTimers();
