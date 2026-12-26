@@ -118,6 +118,10 @@ body{display:flex;flex-direction:column;max-width:430px;margin:0 auto;height:100
 .nav-btn span{font-size:11px}
 .nav-btn.on{color:var(--accent)}
 
+/* UPDATE BAR */
+.update-bar{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));z-index:60;align-items:center;justify-content:space-between;background:#1c1c1e;color:#fff;border-radius:var(--radius);padding:4px 6px 4px 16px;font-size:13px}
+.update-bar button{min-height:44px;padding:0 12px;border:none;background:none;color:#a9a7ff;font-family:var(--font);font-size:14px;font-weight:600;cursor:pointer}
+
 /* CARE */
 .care-seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--border);border-radius:var(--radius-sm);padding:3px;margin-bottom:14px}
 .care-seg button{min-height:40px;border:none;border-radius:8px;background:none;font-family:var(--font);font-size:13px;font-weight:500;color:var(--text2);cursor:pointer}
@@ -590,6 +594,9 @@ document.head.appendChild(link);
     </div>
     <button class="save-btn" id="saveBtn" onclick="confirmSave()">完了・保存</button>
   </div>
+
+  <!-- 新しい版のお知らせ -->
+  <div class="update-bar" id="updateBar" style="display:none"><span>アプリの新しい版があります</span><button onclick="applyAppUpdate()">更新する</button></div>
 
   <!-- ケア（ストレッチ・リハビリのチェックリスト） -->
   <div class="screen" id="screen-care">
@@ -3800,6 +3807,34 @@ function buildCareSummary(latestDate){
     (latestDate < '2026-12-26' ? '- ジム前ウォームアップ: 最新のトレーニングは「ケア」導入前のため、筋トレの記録側を参照'
       : '- ジム前ウォームアップ（最新のトレーニング日 '+latestDate+'）: '+g.n+'/'+g.total+' 完了');
 }
+
+// ============ 新しい版への自動更新 ============
+// GitHub Pages の画面は端末に最長10分キャッシュされるため、公開側の更新日時と比べて古ければ読み直す
+let _updating = false;
+async function checkAppUpdate(atStartup){
+  if(_updating || !navigator.onLine) return;
+  try{
+    const res = await fetchWithTimeout(location.pathname+'?t='+Date.now(), {method:'HEAD', cache:'no-store'}, 8000);
+    const lm = res.ok && res.headers.get('last-modified');
+    if(!lm) return;
+    if(Date.parse(lm) <= Date.parse(document.lastModified) + 1000) return;
+    // 起動直後で入力中でなければ自動で更新。同じ版で繰り返さない
+    const idle = atStartup && !exercises.length && !timerRunning && careTimerId===null;
+    if(idle && sessionStorage.getItem('wt_updated_to') !== lm){
+      sessionStorage.setItem('wt_updated_to', lm);
+      applyAppUpdate();
+    } else document.getElementById('updateBar').style.display = 'flex';
+  }catch(e){}
+}
+async function applyAppUpdate(){
+  if(_updating) return;
+  _updating = true;
+  saveDraft();
+  try{ await fetchWithTimeout(location.href, {cache:'reload'}, 15000); location.reload(); }
+  catch(e){ _updating = false; showToast('更新できませんでした。電波を確認してください'); }
+}
+checkAppUpdate(true);
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) checkAppUpdate(false); });
 
 // --- TOAST ---
 function showToast(msg){
