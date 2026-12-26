@@ -113,6 +113,39 @@ body{display:flex;flex-direction:column;max-width:430px;margin:0 auto;height:100
 .nav-btn span{font-size:10px}
 .nav-btn.on{color:var(--accent)}
 
+/* CARE */
+.care-seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--border);border-radius:var(--radius-sm);padding:3px;margin-bottom:14px}
+.care-seg button{min-height:40px;border:none;border-radius:8px;background:none;font-family:var(--font);font-size:13px;font-weight:500;color:var(--text2);cursor:pointer}
+.care-seg button.on{background:var(--surface);color:var(--accent);font-weight:600}
+.care-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px;margin-bottom:8px}
+.care-prog{font-size:15px;font-weight:600;color:var(--text)}
+.care-prog.done{color:#1e8e3e}
+.care-gymday{border:0.5px solid var(--border2);background:var(--surface);border-radius:99px;min-height:36px;padding:0 13px;font-family:var(--font);font-size:12px;font-weight:500;color:var(--text2);cursor:pointer}
+.care-gymday.on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent);font-weight:600}
+.care-row{display:flex;align-items:center;background:var(--surface);border:0.5px solid var(--border);border-radius:var(--radius);margin-bottom:8px;padding-right:10px}
+.care-ck{flex:1;min-width:0;display:flex;align-items:center;gap:12px;text-align:left;border:none;background:none;padding:12px 8px 12px 14px;min-height:62px;font-family:var(--font);cursor:pointer}
+.care-box{flex:none;width:26px;height:26px;border-radius:50%;border:1.5px solid var(--text5);display:flex;align-items:center;justify-content:center;color:transparent}
+.care-box svg{width:15px;height:15px}
+.care-ck[aria-checked=true] .care-box{background:var(--green);border-color:var(--green);color:#fff}
+.care-nm{display:block;font-size:14px;font-weight:500;color:var(--text);line-height:1.4}
+.care-ck[aria-checked=true] .care-nm{color:var(--text3)}
+.care-sb{display:block;font-size:12px;color:var(--text2);line-height:1.5;margin-top:1px}
+.care-tm{flex:none;width:84px;min-height:46px;border:0.5px solid var(--border2);border-radius:var(--radius-sm);background:var(--bg);font-family:var(--font);font-size:13px;font-weight:600;color:var(--accent);cursor:pointer;line-height:1.35;font-variant-numeric:tabular-nums}
+.care-tm small{display:block;font-size:10px;font-weight:500;color:var(--text2)}
+.care-tm.stretch{background:var(--accent);border-color:var(--accent);color:#fff}
+.care-tm.stretch small{color:#fff}
+.care-tm.rest{background:var(--accent-bg);border-color:var(--accent)}
+.care-note{font-size:12px;color:var(--text2);line-height:1.7;padding:2px 4px 0}
+.care-week{background:var(--surface);border:0.5px solid var(--border);border-radius:var(--radius);padding:12px 12px 13px;margin-top:16px}
+.care-week-ttl{display:flex;justify-content:space-between;font-size:12px;color:var(--text2);margin-bottom:10px}
+.care-week-ttl b{color:var(--text);font-weight:600}
+.care-days{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:11px;color:var(--text2)}
+.care-day{width:30px;height:30px;border-radius:50%;margin:4px auto 0;display:flex;align-items:center;justify-content:center;background:var(--bg);font-size:12px;font-weight:600;color:var(--text4)}
+.care-day.part{background:var(--accent-bg);color:var(--accent)}
+.care-day.full{background:var(--green);color:#fff}
+.care-day.today{box-shadow:0 0 0 1.5px var(--accent)}
+.care-day svg{width:15px;height:15px}
+
 /* SCREENS */
 .screens{flex:1;overflow:hidden;position:relative}
 .screen{position:absolute;inset:0;overflow-y:auto;display:none;padding:16px 16px 24px;-webkit-overflow-scrolling:touch}
@@ -540,6 +573,23 @@ document.head.appendChild(link);
     <button class="save-btn" id="saveBtn" onclick="confirmSave()">完了・保存</button>
   </div>
 
+  <!-- ケア（ストレッチ・リハビリのチェックリスト） -->
+  <div class="screen" id="screen-care">
+    <div class="page-title">ケア</div>
+    <div class="page-sub" id="careSub">—</div>
+    <div class="care-seg">
+      <button id="careTabHome" onclick="setCareTab('home')">自宅（約13分）</button>
+      <button id="careTabGym" onclick="setCareTab('gym')">ジム前（約10分）</button>
+    </div>
+    <div class="care-head">
+      <div class="care-prog" id="careProg" aria-live="polite"></div>
+      <button class="care-gymday" id="careGymDay" onclick="toggleCareGymDay()"></button>
+    </div>
+    <div id="careList"></div>
+    <div class="care-note" id="careNote"></div>
+    <div class="care-week" id="careWeek"></div>
+  </div>
+
   <!-- 伸び -->
   <div class="screen" id="screen-dash">
     <div class="page-title">サマリー</div>
@@ -578,6 +628,9 @@ document.head.appendChild(link);
 <nav class="nav">
   <button class="nav-btn on" id="nav-rec" onclick="showScreen('rec',this)">
     <span class="nav-ico" style="display:inline-flex;width:22px;height:22px;flex-shrink:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="11" width="4" height="2" rx="1"/><rect x="18" y="11" width="4" height="2" rx="1"/><rect x="4" y="9" width="3" height="6" rx="1.5"/><rect x="17" y="9" width="3" height="6" rx="1.5"/><line x1="7" y1="12" x2="17" y2="12"/><rect x="9.5" y="10" width="5" height="4" rx="1"/></svg></span></i><span>記録</span>
+  </button>
+  <button class="nav-btn" id="nav-care" onclick="showScreen('care',this)">
+    <span class="nav-ico" style="display:inline-flex;width:22px;height:22px;flex-shrink:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 6 5 7.5 7.5 4.5"/><polyline points="3.5 12 5 13.5 7.5 10.5"/><polyline points="3.5 18 5 19.5 7.5 16.5"/><line x1="11" y1="6" x2="20" y2="6"/><line x1="11" y1="12" x2="20" y2="12"/><line x1="11" y1="18" x2="20" y2="18"/></svg></span><span>ケア</span>
   </button>
   <button class="nav-btn" id="nav-dash" onclick="showScreen('dash',this)">
     <span class="nav-ico" style="display:inline-flex;width:22px;height:22px;flex-shrink:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 9 12 13 16 19 8"/><line x1="4" y1="20" x2="20" y2="20"/></svg></span></i><span>サマリー</span>
@@ -865,6 +918,7 @@ function applySession(d, email){
   document.getElementById('authScreen').classList.remove('on');
   showToast('ログインしました');
   syncFromSupabase().then(r=>{ if(r && r.changed) renderRec(); });
+  syncCare();
 }
 
 function logout(){
@@ -1484,6 +1538,7 @@ function init(){
   initDateUI();
   checkInstallBanner();
   migrateToSupabase();
+  syncCare();
   // バックグラウンドでSupabaseと同期
   syncFromSupabase().then(r=>{
     if(r && r.changed){
@@ -1592,6 +1647,7 @@ function getTodayRecommendations(gymId){
   const added = exercises.map(e=>e.name);
   const scored = Object.values(candidates)
     .filter(c=>!added.includes(c.name))
+    .filter(c=>!isCareExercise(c.name))                        // ケアタブで管理する種目は出さない
     .filter(c=>!isRehabExcluded(c.name))                       // 肩のケガで休止中の種目は出さない
     .filter(c=>{                                               // 週あたり上限に達した種目は出さない
       const lim = Object.entries(WEEKLY_LIMIT).find(([k])=>c.name.includes(k));
@@ -1652,6 +1708,7 @@ function filterSuggest(){
   const added = exercises.map(e=>e.name);
   let items = master.filter(n=>!added.includes(n));
   if(val) items = items.filter(n=>n.toLowerCase().includes(val));
+  else items = items.filter(n=>!isCareExercise(n));   // ケアタブで管理する種目は名前を入力した時だけ出す
 
   const other = Object.entries(EXERCISE_MASTER_BASE)
     .filter(([g])=>g!==currentGym)
@@ -2742,7 +2799,7 @@ function setFilter(id){
 
 
 // 詳細相談用の長文プロンプトを生成
-function buildDetailPrompt(all, exList, stagnant, bodyParts, repTrendSummary, sessionDetail, gymExSummary){
+function buildDetailPrompt(all, exList, stagnant, bodyParts, repTrendSummary, sessionDetail, gymExSummary, careSummary){
   const stagnantNames = stagnant.map(e=>e.name).join('、')||'なし';
   const balanceSummary = bodyParts ? Object.entries(bodyParts).map(([k,b])=>b.label+':'+b.sets+'セット').join(', ') : '';
   const lockedList = (typeof getLockedExercises === 'function') ? getLockedExercises() : [];
@@ -2777,6 +2834,11 @@ ${lockedNote}
 - ワンハンドローイングは肩の前側が引っ張られるため休止中
 - ダンベルインクラインは、縦グリップ・ベンチ角度15〜30度・肘をベンチより下げない条件で可
 - ディップス、深いストレッチのフライ、オーバーヘッド系の種目は提案しない
+
+【ケア（ストレッチ・リハビリ）※筋トレとは別に管理】
+${careSummary}
+- 外旋・内旋・Yレイズ・サーラタスパンチ・背中ストレッチは「ケア」で管理している。2026-12-26以降は筋トレの記録に載らないが、やめたわけではない
+- 筋トレのメニュー提案には含めず、「ジム前ウォームアップを先に行う」とだけ書く。60分のメニューの種目数にも数えない
 
 【記録の見方】
 - 「アシスト30kg」= アシストマシンで30kg補助を受けた状態。数値が小さくなるほど自力に近づき進歩を意味する（30kg→20kg は進歩）
@@ -2912,7 +2974,7 @@ function buildPromptFromDB(){
   });
   const stagnant = Object.values(scopeMap).filter(e=>judgeProgression(e.name, e.sessions).status==='stagnant');
 
-  return buildDetailPrompt(all, null, stagnant, bodyParts, repTrendSummary, sessionDetail, gymExSummary);
+  return buildDetailPrompt(all, null, stagnant, bodyParts, repTrendSummary, sessionDetail, gymExSummary, buildCareSummary(recentSessions[0].date));
 }
 
 
@@ -3308,9 +3370,264 @@ function showScreen(id, btn){
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('on'));
   document.getElementById('screen-'+id).classList.add('on');
   btn.classList.add('on');
+  if(id==='care'){ renderCare(); syncCare(); }
+  else stopCareTimer();
   if(id==='dash'){ syncFromSupabase().then(r=>{ if(r&&r.changed) renderDash(); }); renderDash(); }
   if(id==='hist'){ syncFromSupabase().then(r=>{ if(r&&r.changed) renderHist(); }); renderHist(); }
   if(id==='settings'){ renderGymSettings(); renderDurSettings(); renderAuthSettings(); renderLockedSettings(); }
+}
+
+// ============ CARE（ストレッチ・リハビリのチェックリスト）============
+// 筋トレの記録(wt_v2 / sessions)とは別に wt_care / care_log へ保存する
+// gymSkip: ジムの日は省略できる項目 / timer: 7秒伸ばす→7秒休むを3回（左右×2セット＝4本）
+const CARE_MENU = {
+  home: [
+    {id:'massage',  name:'小円筋マッサージ',       sub:'1分・脇の下の後ろ'},
+    {id:'stretchA', name:'背中ストレッチA',        sub:'手は上のほう・左右2セット', timer:true},
+    {id:'stretchB', name:'背中ストレッチB',        sub:'手は胸の高さ・左右2セット', timer:true},
+    {id:'bandrot',  name:'バンド外旋・内旋',       sub:'各15回×2', gymSkip:true},
+    {id:'slide',    name:'バンドスライド',         sub:'10回×2・肘を開かない'},
+    {id:'serratus', name:'足上げサーラタスパンチ', sub:'右15回×2、左15回×1', gymSkip:true},
+  ],
+  gym: [
+    {id:'round1',   name:'外旋 → 内旋 → Yレイズ 1周目', sub:'15回 → 15回 → 12回'},
+    {id:'round2',   name:'外旋 → 内旋 → Yレイズ 2周目', sub:'15回 → 15回 → 12回'},
+    {id:'serratus', name:'サーラタスパンチ',             sub:'1セット'},
+  ]
+};
+// ケアタブで管理する種目。筋トレ側のおすすめ・候補には出さない（名前を入力すれば追加できる）
+const CARE_EXERCISES = ['外旋','凱旋','内旋','Yレイズ','サーラタスパンチ'];
+function isCareExercise(name){ return CARE_EXERCISES.some(p=>name.includes(p)); }
+
+const CARE_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="5 12.5 10 17.5 19 7.5"/></svg>';
+let careTab = 'home';
+let careShownDay = '';
+
+function getCareDB(){
+  try{ return JSON.parse(localStorage.getItem('wt_care')||'{}') || {}; }catch(e){ return {}; }
+}
+function putCareDB(db){ try{ localStorage.setItem('wt_care', JSON.stringify(db)); }catch(e){} }
+function careLog(db, day){ return db[day] || {home:[], gym:[], gymDay:null, ts:0}; }
+
+// ジムの日か: 手動の指定を優先し、なければ当日の筋トレ記録・ジム前チェックから判断
+function isCareGymDay(log, day){
+  if(typeof log.gymDay === 'boolean') return log.gymDay;
+  return log.gym.length>0 || getDB().some(s=>s.date===day);
+}
+function careStatus(log, day, tab){
+  const need = CARE_MENU[tab].filter(m=>!(tab==='home' && m.gymSkip && isCareGymDay(log, day)));
+  const n = need.filter(m=>log[tab].includes(m.id)).length;
+  return {n, total:need.length, any:log[tab].length>0, full:n===need.length};
+}
+function careDays(count){
+  const now = new Date(), out = [];
+  for(let i=count-1;i>=0;i--){
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate()-i);
+    out.push(d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()));
+  }
+  return out;
+}
+
+function updateCareToday(fn){
+  const day = today(), db = getCareDB();
+  const cur = careLog(db, day);
+  const log = {home:[...cur.home], gym:[...cur.gym], gymDay:cur.gymDay, ts:Date.now(), dirty:true};
+  fn(log, day);
+  db[day] = log;
+  putCareDB(db);
+  scheduleCarePush();
+}
+
+let _carePushTimer = null;
+function scheduleCarePush(){
+  clearTimeout(_carePushTimer);
+  _carePushTimer = setTimeout(pushCare, 800);
+}
+// 未送信の日だけクラウドへ送る。失敗しても端末に残り、次回また送る
+async function pushCare(){
+  if(!isLoggedIn()) return;
+  const db = getCareDB();
+  const rows = Object.keys(db).filter(d=>db[d].dirty).map(d=>({
+    user_id: currentUserId(), day:d, home:db[d].home, gym:db[d].gym, gym_day:db[d].gymDay, updated_ts:db[d].ts
+  }));
+  if(!rows.length) return;
+  await ensureFreshToken();
+  try{
+    const res = await fetch(SUPABASE_URL+'/rest/v1/care_log?on_conflict=user_id,day', {
+      method:'POST',
+      headers:{...sbHeaders(), 'Prefer':'resolution=merge-duplicates,return=minimal'},
+      body: JSON.stringify(rows)
+    });
+    if(!res.ok) throw new Error(await res.text());
+    const latest = getCareDB();
+    rows.forEach(r=>{ if(latest[r.day] && latest[r.day].ts===r.updated_ts) delete latest[r.day].dirty; });
+    putCareDB(latest);
+  }catch(e){ console.warn('care push failed', e); }
+}
+async function syncCare(){
+  if(!isLoggedIn()) return;
+  await ensureFreshToken();
+  try{
+    const res = await fetch(SUPABASE_URL+'/rest/v1/care_log?select=*&day=gte.'+careDays(120)[0], {headers: sbHeaders()});
+    if(!res.ok) throw new Error('care fetch failed');
+    const rows = await res.json();
+    const db = getCareDB();
+    let changed = false;
+    rows.forEach(r=>{
+      const ts = Number(r.updated_ts)||0;
+      if(ts > careLog(db, r.day).ts){
+        db[r.day] = {home:r.home||[], gym:r.gym||[], gymDay:r.gym_day, ts};
+        changed = true;
+      }
+    });
+    if(changed){
+      putCareDB(db);
+      if(isCareOpen() && careTimerId===null) renderCare();
+    }
+  }catch(e){ console.warn('care sync failed', e); }
+  pushCare();
+}
+
+function isCareOpen(){ return document.getElementById('screen-care').classList.contains('on'); }
+function setCareTab(tab){ stopCareTimer(); careTab = tab; renderCare(); }
+function toggleCareGymDay(){
+  updateCareToday((log, day)=>{ log.gymDay = !isCareGymDay(log, day); });
+  renderCare();
+}
+function toggleCare(id){
+  updateCareToday(log=>{
+    const i = log[careTab].indexOf(id);
+    if(i>=0) log[careTab].splice(i,1); else log[careTab].push(id);
+  });
+  refreshCareState();
+}
+
+function renderCare(){
+  const day = today();
+  if(careShownDay !== day){ careShownDay = day; stopCareTimer(); careRuns = {}; }
+  document.getElementById('careSub').textContent = fmtDate(day+'T00:00:00')+' '+dayLabel(day+'T00:00:00');
+  document.getElementById('careTabHome').classList.toggle('on', careTab==='home');
+  document.getElementById('careTabGym').classList.toggle('on', careTab==='gym');
+  document.getElementById('careTabHome').setAttribute('aria-pressed', careTab==='home');
+  document.getElementById('careTabGym').setAttribute('aria-pressed', careTab==='gym');
+  document.getElementById('careList').innerHTML = CARE_MENU[careTab].map(m=>
+    '<div class="care-row"><button class="care-ck" role="checkbox" id="care-'+m.id+'" onclick="toggleCare(\''+m.id+'\')">'+
+      '<span class="care-box">'+CARE_CHECK+'</span>'+
+      '<span style="min-width:0"><span class="care-nm">'+m.name+'</span><span class="care-sb"></span></span></button>'+
+      (m.timer ? '<button class="care-tm" id="careTm-'+m.id+'" onclick="tapCareTimer(\''+m.id+'\')" aria-label="'+m.name+'の7秒タイマー"></button>' : '')+
+    '</div>').join('');
+  document.getElementById('careNote').innerHTML = careTab==='home'
+    ? '時間がない日は、小円筋マッサージを省略してOK。'
+    : '外旋・Yレイズの重さは今のまま（自由が丘1kg・都立大2kg）。痛みが出たらその日は中止。';
+  refreshCareState();
+  paintCareTimers();
+}
+
+// チェックの状態・進み具合・直近7日だけを更新（タイマー動作中でも安全）
+function refreshCareState(){
+  const day = today(), db = getCareDB(), log = careLog(db, day);
+  const gymDay = isCareGymDay(log, day);
+  CARE_MENU[careTab].forEach(m=>{
+    const b = document.getElementById('care-'+m.id);
+    b.setAttribute('aria-checked', log[careTab].includes(m.id));
+    b.querySelector('.care-sb').textContent = (careTab==='home' && m.gymSkip && gymDay) ? 'ジムの日は省略OK' : m.sub;
+  });
+  const st = careStatus(log, day, careTab);
+  const pg = document.getElementById('careProg');
+  pg.textContent = st.full ? '今日の分は完了' : st.n+' / '+st.total+' 完了';
+  pg.classList.toggle('done', st.full);
+  const gb = document.getElementById('careGymDay');
+  gb.style.display = careTab==='home' ? '' : 'none';
+  gb.classList.toggle('on', gymDay);
+  gb.setAttribute('aria-pressed', gymDay);
+  gb.textContent = gymDay ? '✓ 今日はジムの日' : '今日はジムの日';
+
+  const days = careDays(7), wd = ['日','月','火','水','木','金','土'];
+  const sts = days.map(d=>careStatus(careLog(db, d), d, careTab));
+  document.getElementById('careWeek').innerHTML =
+    '<div class="care-week-ttl"><span>直近7日・'+(careTab==='home'?'自宅':'ジム前')+'</span><b>'+sts.filter(x=>x.any).length+(careTab==='home'?'日':'回')+'</b></div>'+
+    '<div class="care-days">'+days.map((d,i)=>
+      '<div>'+wd[new Date(d+'T00:00:00').getDay()]+'<div class="care-day'+(sts[i].full?' full':sts[i].any?' part':'')+(d===day?' today':'')+'">'+
+      (sts[i].full?CARE_CHECK:sts[i].any?sts[i].n:'')+'</div></div>').join('')+'</div>';
+}
+
+// --- 7秒タイマー（準備5秒 → 伸ばす7秒・休む7秒 ×3）---
+const CARE_PREP = 5, CARE_SEC = 7, CARE_REPS = 3, CARE_RUNS = 4;
+let careTimerId = null, careTimerItem = null, careTimerStart = 0, careTimerPhase = -99;
+let careRuns = {};       // 項目ごとの終わった本数（左右×2セットで4本）
+let _careWakeLock = null;
+
+async function holdCareScreen(){
+  try{ if(navigator.wakeLock){ const l = await navigator.wakeLock.request('screen'); if(careTimerId===null) l.release(); else _careWakeLock = l; } }catch(e){}
+}
+function tapCareTimer(id){
+  const same = careTimerItem===id;
+  stopCareTimer();
+  if(same) return;
+  if((careRuns[id]||0) >= CARE_RUNS) careRuns[id] = 0;
+  careTimerItem = id;
+  careTimerStart = Date.now();
+  careTimerPhase = -99;
+  careTimerId = setInterval(tickCareTimer, 200);
+  startAudioKeepAlive();
+  holdCareScreen();
+  tickCareTimer();
+}
+function stopCareTimer(){
+  if(careTimerId===null) return;
+  clearInterval(careTimerId);
+  careTimerId = null; careTimerItem = null;
+  if(!timerRunning) stopAudioKeepAlive();
+  if(_careWakeLock){ try{ _careWakeLock.release(); }catch(e){} _careWakeLock = null; }
+  paintCareTimers();
+}
+function tickCareTimer(){
+  const t = Math.floor((Date.now()-careTimerStart)/1000) - CARE_PREP;
+  if(t >= (CARE_REPS*2-1)*CARE_SEC){   // 最後の「休む」は待たずに終了
+    const id = careTimerItem;
+    careRuns[id] = (careRuns[id]||0)+1;
+    stopCareTimer();
+    beep(880, 0.25, 0.3); setTimeout(()=>beep(880, 0.5, 0.3), 300);
+    if(careRuns[id] >= CARE_RUNS && !careLog(getCareDB(), today()).home.includes(id)) toggleCare(id);
+    return;
+  }
+  const phase = t<0 ? -1 : Math.floor(t/CARE_SEC);
+  if(phase !== careTimerPhase){
+    careTimerPhase = phase;
+    if(phase>=0) phase%2===0 ? beep(784, 0.5, 0.3) : beep(392, 0.4, 0.3);
+  }
+  paintCareTimers(t, phase);
+}
+function paintCareTimers(t, phase){
+  CARE_MENU.home.filter(m=>m.timer).forEach(m=>{
+    const b = document.getElementById('careTm-'+m.id);
+    if(!b) return;
+    const on = careTimerItem===m.id && t!==undefined;
+    const runs = careRuns[m.id]||0;
+    b.className = 'care-tm'+(on && phase>=0 ? (phase%2===0?' stretch':' rest') : '');
+    if(!on) b.innerHTML = runs>=CARE_RUNS ? '完了<small>もう一度</small>' : '7秒×3<small>'+(runs? runs+' / '+CARE_RUNS+' 本' : 'スタート')+'</small>';
+    else if(phase<0) b.innerHTML = (-t)+'<small>準備</small>';
+    else b.innerHTML = (CARE_SEC - t%CARE_SEC)+'<small>'+(phase%2===0?'伸ばす':'休む')+' '+(Math.floor(phase/2)+1)+' / '+CARE_REPS+'</small>';
+  });
+}
+
+// 日付が変わったら新しい日のリストに切り替える
+function checkCareDay(){ if(isCareOpen() && careShownDay!==today()) renderCare(); }
+setInterval(checkCareDay, 30000);
+document.addEventListener('visibilitychange', ()=>{
+  if(document.hidden) return;
+  checkCareDay();
+  if(careTimerId!==null){ stopAudioKeepAlive(); startAudioKeepAlive(); holdCareScreen(); }
+});
+
+// AI相談用のまとめ
+function buildCareSummary(latestDate){
+  const db = getCareDB(), days = careDays(7);
+  const c = tab=>days.map(d=>careStatus(careLog(db, d), d, tab));
+  const home = c('home'), log = careLog(db, latestDate), g = careStatus(log, latestDate, 'gym');
+  return '- 自宅ケア（直近7日）: 実施'+home.filter(x=>x.any).length+'日、うち全項目完了'+home.filter(x=>x.full).length+'日\n'+
+    (latestDate < '2026-12-26' ? '- ジム前ウォームアップ: 最新のトレーニングは「ケア」導入前のため、筋トレの記録側を参照'
+      : '- ジム前ウォームアップ（最新のトレーニング日 '+latestDate+'）: '+g.n+'/'+g.total+' 完了');
 }
 
 // --- TOAST ---
