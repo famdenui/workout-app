@@ -1679,8 +1679,10 @@ const WEEKLY_LIMIT = {'懸垂':2,'チンニング':2,'アシスト懸垂':2};
 // 1セッションあたりの同一部位の種目数上限
 const PART_MAX_PER_SESSION = {chest:2};
 
-// 部位ごとの週あたりセット数の目安（胸は中3日以上・1回2種目までの上限に合わせて10、肩は後ろ側だけなので少なめ）
-const WEEKLY_SET_TARGET = {chest:10, back:12, leg:9, shoulder:4, arm:4, core:6};
+// 部位ごとの週あたりセット数の目安（胸は中3日以上・1回2種目までの上限に合わせて10、肩は後ろ側だけなので少なめ。
+// 2026-12-27から上半身の比重を多めに、脚は1回1種目に抑える方針）
+const WEEKLY_SET_TARGET = {chest:10, back:14, leg:6, shoulder:4, arm:8, core:6};
+const MAX_LEG_PER_SESSION = 1;
 const PART_INFO = {
   chest:{label:'胸',color:'#5e5ce6'}, back:{label:'背中',color:'#007aff'}, leg:{label:'脚',color:'#34c759'},
   shoulder:{label:'肩',color:'#ff9500'}, arm:{label:'腕',color:'#a2845e'}, core:{label:'体幹',color:'#00c7be'},
@@ -1760,6 +1762,8 @@ function getTodayRecommendations(gymId){
   });
 
   const added = exercises.map(e=>e.name);
+  const isLeg = c => getExerciseCategorySync(c.name)==='leg';
+  const legDone = exercises.filter(isLeg).length >= MAX_LEG_PER_SESSION;
   const scored = Object.values(candidates)
     .filter(c=>!added.includes(c.name))
     .filter(c=>!isCareExercise(c.name))                        // ケアタブで管理する種目は出さない
@@ -1802,7 +1806,8 @@ function getTodayRecommendations(gymId){
 
       return {name:c.name, score, reasons, increaseStreak};
     })
-    .filter(c=>c.score > 0);
+    .filter(c=>c.score > 0)
+    .filter(c=>!isLeg(c) || !legDone);   // 脚を入れ終わっていれば、脚はもう勧めない
 
   // 加重は1回1種目まで。入力中の種目で枠を使っていなければ、最も長く同じ重量の1種目だけに出す
   const ready = scored.filter(c=>c.increaseStreak);
@@ -1812,7 +1817,10 @@ function getTodayRecommendations(gymId){
     if(c===pick){ c.score += 50; c.reasons.unshift('増量推奨'); }
     else { c.score += 10; c.reasons.unshift('次回候補'); }
   });
-  return scored.sort((a,b)=>b.score-a.score).slice(0,5)
+  let legs = 0;
+  return scored.sort((a,b)=>b.score-a.score)
+    .filter(c=>!isLeg(c) || ++legs <= MAX_LEG_PER_SESSION)
+    .slice(0,5)
     .map(c=>({name:c.name, score:c.score, reasons:c.reasons.slice(0,2)}));
 }
 
@@ -2975,13 +2983,14 @@ function buildDetailPrompt(all, exList, stagnant, bodyParts, repTrendSummary, se
 【私のプロフィール】
 - 週3回 エニタイムフィットネス通い（1日おきが基本）。拠点は都立大と自由が丘を交互に。御嶽山は2027年1月中旬まで行かない。久が原は1月のリニューアルオープン後に使う予定で、初回は軽めにマシン確認
 - マシン中心のトレーニング
-- 目標: 姿勢改善 / 胸の厚み / なで肩フォルムの維持。全身をバランスよく整えたく脚も重視
-- 腕の種目（ハンマーカール、プレスダウン等）は最後に回し、時間が余ったら1種目。ラテラルレイズとシュラッグは提案しない
+- 目標: 姿勢改善 / 胸の厚み / なで肩フォルムの維持。今は上半身の比重を多めにし、脚は抑えめ（維持できればよい）
+- 腕の種目（ハンマーカール、プレスダウン等）は最後に回す。ラテラルレイズとシュラッグは提案しない
 - 目指す体型: 全身バランスの良い細め筋肉質。肩幅を広げることは望まない（ラテラルレイズ等で三角筋中部を大きくしない）。姿勢の改善を重視
 
 【メニューの組み方（提案時に必ず守ること）】
-- 1回60分が目安。メインは6種目前後まで（両手の種目3セット≒7分、左右別の種目≒12分で計算）
-- 胸をやる日: 胸2・脚1・背中2・お尻か体幹1 ／ 胸をやらない日: 脚2・背中2・お尻か体幹で2
+- 1回60分が目安。6〜7種目まで（両手の種目3セット≒7分、左右別の種目≒12分で計算）
+- 胸をやる日: 胸2・背中2・脚1・体幹1・腕1 ／ 胸をやらない日: 背中2・肩の後ろ1・脚1・体幹1・腕2（腕の2種目は交互に行って時短。時間が押したら腕から減らす）
+- 脚は1回1種目まで（お尻の種目も脚に数える）
 - お尻の種目（グルートブリッジのマシン）は自由が丘だけ。他の拠点ではレッグプレスの足位置を上め・広めにして、かかとで押す形で代用
 - 片脚レッグプレスは提案しない
 
@@ -3008,7 +3017,7 @@ ${lockedNote}${timedHoldNote}
 【ケア（ストレッチ・リハビリ）※筋トレとは別に管理】
 ${careSummary}
 - 外旋・内旋・Yレイズ・サーラタスパンチ・背中ストレッチは「ケア」で管理している。2026-12-26以降は筋トレの記録に載らないが、やめたわけではない
-- 筋トレのメニュー提案には含めず、「ジム前ウォームアップを先に行う」とだけ書く。6種目の数にも含めない
+- 筋トレのメニュー提案には含めず、「ジム前ウォームアップを先に行う」とだけ書く。6〜7種目の数にも含めない
 
 【記録の見方】
 - 「アシスト30kg」= アシストマシンで30kg補助を受けた状態。数値が小さくなるほど自力に近づき進歩を意味する（30kg→20kg は進歩）
