@@ -505,7 +505,8 @@ document.head.appendChild(link);
           ・胸の加重は<strong>同じ種目で週1回まで</strong>（可動域狭め・痛みが出たら前の重量へ）<br>
           ・<strong>懸垂は週2回まで</strong><br>
           ・ダンベルインクラインは<strong>縦グリップ・角度15〜30度</strong>・肘をベンチより下げない条件で可<br>
-          ・提案しない種目: ディップス、ワンハンドローイング、オーバーヘッド系
+          ・提案しない種目: ディップス、オーバーヘッド系<br>
+          ・ワンハンドローイングはロウのマシンが使えない日だけ、20kgで
         </div>
         <div style="font-size:12px;color:var(--text4);line-height:1.6;margin-top:9px;padding-top:9px;border-top:0.5px solid var(--border)">
           これらは「今日のおすすめ」とAI相談の両方に適用されます。肩が回復したら解除を依頼してください。
@@ -1387,6 +1388,7 @@ function toggleLock(ei){
 // 期限つきの据え置き（この日付になるまで加重を勧めない）
 const HOLD_UNTIL = {
   'ダンベルインクラインベンチプレス': {until:'2027-01-01', note:'年明けまで12kg'},
+  'ワンハンドローイング': {until:'9999-12-31', note:'20kg'},   // 肩の様子を見ながら。上げる時はこの行を消す
 };
 function getTimedHold(name){ const h = HOLD_UNTIL[name]; return h && today() < h.until ? h : null; }
 
@@ -1668,7 +1670,9 @@ function hideSuggest(){
 
 // 今日この拠点でおすすめの種目を算出（ローカルヒューリスティック）
 // 肩のケガのため提案しない種目（肩が回復したら REHAB_EXCLUDE を空配列にする）
-const REHAB_EXCLUDE = ['ディップス','ワンハンドローイング','オーバーヘッド','ショルダープレス','プルオーバー'];
+// 代わりの種目。おすすめには出さず、候補の一覧からは選べる
+const SUBSTITUTE_ONLY = ['ワンハンドローイング'];
+const REHAB_EXCLUDE = ['ディップス','オーバーヘッド','ショルダープレス','プルオーバー'];
 function isRehabExcluded(name){
   return REHAB_EXCLUDE.some(p=>name.includes(p));
 }
@@ -1767,6 +1771,7 @@ function getTodayRecommendations(gymId){
   const scored = Object.values(candidates)
     .filter(c=>!added.includes(c.name))
     .filter(c=>!isCareExercise(c.name))                        // ケアタブで管理する種目は出さない
+    .filter(c=>!SUBSTITUTE_ONLY.includes(c.name))
     .filter(c=>!isRehabExcluded(c.name))                       // 肩のケガで休止中の種目は出さない
     .filter(c=>{                                               // 週あたり上限に達した種目は出さない
       const lim = Object.entries(WEEKLY_LIMIT).find(([k])=>c.name.includes(k));
@@ -3010,7 +3015,7 @@ ${lockedNote}${timedHoldNote}
 - 押す種目は肘を体に対して45度、肩甲骨を下げたまま
 - ロウ系は肘を体の横で止める（腕を後ろに引きすぎない）。縦グリップを優先
 - 懸垂は週2回まで
-- ワンハンドローイングは肩の前側が引っ張られるため休止中
+- ワンハンドローイングは、ロウのマシンが使えない日の代わりとしてのみ可（通常のメニューには入れない）。下で腕を伸ばしきらず、肩の前側が引っ張られる感じが出たら中止
 - ダンベルインクラインは、縦グリップ・ベンチ角度15〜30度・肘をベンチより下げない条件で可
 - ディップス、深いストレッチのフライ、オーバーヘッド系の種目は提案しない
 
